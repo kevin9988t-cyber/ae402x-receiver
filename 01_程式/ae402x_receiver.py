@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 import socket
 import sys
 from datetime import datetime
@@ -22,6 +23,11 @@ NAK = b"\x15"
 EOT = b"\x04"
 SOH = b"\x01"
 STX = b"\x02"
+ENQ = b"\x05"
+SERIAL_EOT = b"\x14"
+
+ETHERNET_BOUNDARY = re.compile(rb"[\x01\x04\r]")
+SERIAL_FRAME_BOUNDARY = re.compile(rb"[\x02\x05\x14]|\r\n")
 
 
 def now_iso() -> str:
@@ -72,6 +78,57 @@ def parse_record(record: bytes) -> dict[str, Any]:
     return result
 
 
+def _first(records: list[dict[str, Any]], record_type: str) -> dict[str, Any]:
+    return next((record for record in records if record.get("type") == record_type), {})
+
+
+def _format_components(value: str) -> str:
+    return " / ".join(part.strip() for part in value.split("^") if part.strip()) or "-"
+
+
+def format_report(message: dict[str, Any]) -> str:
+    records = message["records"]
+    header = _first(records, "H")
+    order = _first(records, "O")
+    patient = _first(records, "P")
+    results = [record for record in records if record.get("type") == "R"]
+    sample_id = order.get("sample_id", "")
+    if not sample_id or set(sample_id) == {"-"}:
+        sample_id = "未提供"
+    raw_name = patient.get("patient_name", "")
+    name = " ".join(part.strip() for part in raw_name.split("^") if part.strip()) or "未由儀器傳輸"
+
+    lines = [
+        "=" * 72,
+        "AE-402x 檢驗報告",
+        f"接收時間：{message['received_at']}",
+        f"設備：{header.get('device') or '-'}  序號：{header.get('serial_number') or '-'}",
+        f"檢體編號：{sample_id}",
+        f"姓名：{name}",
+        f"測量編號：{order.get('measurement_number') or '-'}",
+        f"試紙：{order.get('test_strip') or '-'}",
+        f"檢體類型：{order.get('sample_type') or '-'}",
+    ]
+    temperature_error = order.get("temperature_and_error", "").strip("^")
+    if temperature_error:
+        lines.append(f"溫度/錯誤資訊：{temperature_error}")
+    lines.extend(["", "測量結果："])
+    if results:
+        for result in results:
+            item_parts = [part.strip() for part in result.get("item", "").split("^") if part.strip()]
+            item = item_parts[-1] if item_parts else "未知項目"
+            value = _format_components(result.get("value", ""))
+            unit = _format_components(result.get("unit", ""))
+            flag = result.get("flag", "").strip()
+            flag_text = {"*": "異常", "!": "顏色異常"}.get(flag, "")
+            detail = f"  [{flag_text}]" if flag_text else ""
+            lines.append(f"  {item:<12} {value} {unit}{detail}".rstrip())
+    else:
+        lines.append("  （沒有測量結果記錄）")
+    lines.append("=" * 72)
+    return "\n".join(lines)
+
+
 class MessageWriter:
     def __init__(self, output_dir: Path) -> None:
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -79,64 +136,19 @@ class MessageWriter:
         self.report_path = output_dir / "reports.txt"
         self.records: list[dict[str, Any]] = []
 
-    @staticmethod
-    def _first(records: list[dict[str, Any]], record_type: str) -> dict[str, Any]:
-        return next((record for record in records if record.get("type") == record_type), {})
-
-    @staticmethod
-    def _format_components(value: str) -> str:
-        return " / ".join(part.strip() for part in value.split("^") if part.strip()) or "-"
-
-    def _format_report(self, message: dict[str, Any]) -> str:
-        records = message["records"]
-        header = self._first(records, "H")
-        order = self._first(records, "O")
-        patient = self._first(records, "P")
-        results = [record for record in records if record.get("type") == "R"]
-        sample_id = order.get("sample_id", "")
-        if not sample_id or set(sample_id) == {"-"}:
-            sample_id = "未提供"
-        raw_name = patient.get("patient_name", "")
-        name = " ".join(part.strip() for part in raw_name.split("^") if part.strip()) or "未由儀器傳輸"
-
-        lines = [
-            "=" * 72,
-            "AE-402x 檢驗報告",
-            f"接收時間：{message['received_at']}",
-            f"設備：{header.get('device') or '-'}  序號：{header.get('serial_number') or '-'}",
-            f"檢體編號：{sample_id}",
-            f"姓名：{name}",
-            f"測量編號：{order.get('measurement_number') or '-'}",
-            f"試紙：{order.get('test_strip') or '-'}",
-            f"檢體類型：{order.get('sample_type') or '-'}",
-        ]
-        temperature_error = order.get("temperature_and_error", "").strip("^")
-        if temperature_error:
-            lines.append(f"溫度/錯誤資訊：{temperature_error}")
-        lines.extend(["", "測量結果："])
-        if results:
-            for result in results:
-                item_parts = [part.strip() for part in result.get("item", "").split("^") if part.strip()]
-                item = item_parts[-1] if item_parts else "未知項目"
-                value = self._format_components(result.get("value", ""))
-                unit = self._format_components(result.get("unit", ""))
-                flag = result.get("flag", "").strip()
-                flag_text = {"*": "異常", "!": "顏色異常"}.get(flag, "")
-                detail = f"  [{flag_text}]" if flag_text else ""
-                lines.append(f"  {item:<12} {value} {unit}{detail}".rstrip())
-        else:
-            lines.append("  （沒有測量結果記錄）")
-        lines.append("=" * 72)
-        return "\n".join(lines)
-
     def _save_message(self, message: dict[str, Any]) -> None:
         with self.path.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(message, ensure_ascii=False) + "\n")
-        report_text = self._format_report(message)
+        report_text = format_report(message)
         print("\n" + report_text, flush=True)
         with self.report_path.open("a", encoding="utf-8") as stream:
             stream.write(report_text + "\n\n")
         logging.info("Saved complete message to %s and %s", self.path, self.report_path)
+
+    def discard_incomplete(self) -> None:
+        if self.records:
+            logging.warning("Discarding incomplete message (%d records).", len(self.records))
+            self.records.clear()
 
     def add(self, record_bytes: bytes) -> None:
         if not record_bytes:
@@ -168,6 +180,7 @@ def receive_ethernet(args: argparse.Namespace, writer: MessageWriter,
         in_message = False
         while True:
             if stop_event is not None and stop_event.is_set():
+                writer.discard_incomplete()
                 logging.info("Stopped by user.")
                 return
             try:
@@ -175,6 +188,7 @@ def receive_ethernet(args: argparse.Namespace, writer: MessageWriter,
             except socket.timeout:
                 continue
             if not chunk:
+                writer.discard_incomplete()
                 logging.warning("Instrument closed the TCP connection.")
                 return
             log_raw(args.output_dir, "ETH", chunk)
@@ -182,36 +196,31 @@ def receive_ethernet(args: argparse.Namespace, writer: MessageWriter,
 
             while buffer:
                 if not in_message:
-                    try:
-                        start = buffer.index(SOH)
-                    except ValueError:
+                    start = buffer.find(SOH)
+                    if start < 0:
                         # Ignore protocol response bytes outside a message.
                         buffer.clear()
                         break
                     del buffer[:start + 1]
+                    writer.discard_incomplete()
                     in_message = True
 
-                if buffer and buffer[0] == EOT[0]:
-                    del buffer[0]
+                boundary = ETHERNET_BOUNDARY.search(buffer)
+                if boundary is None:
+                    break
+                record = bytes(buffer[:boundary.start()])
+                marker = boundary[0]
+                del buffer[:boundary.end()]
+                if marker == SOH:
+                    writer.discard_incomplete()
+                elif marker == EOT:
+                    writer.discard_incomplete()
                     sock.sendall(ACK + EOT)
                     in_message = False
                     logging.info("Message ended; sent ACK+EOT.")
-                    continue
-
-                try:
-                    end = buffer.index(0x0D)
-                except ValueError:
-                    break
-                record = bytes(buffer[:end])
-                del buffer[:end + 1]
-                if record:
+                elif record:
                     writer.add(record)
                     sock.sendall(ACK)
-                    if record[:1] == b"L":
-                        # The specification requires ACK+EOT for the final record.
-                        # Send ACK now for the record and EOT once the device closes
-                        # the message with EOT.
-                        pass
 
 
 def checksum_ok(frame: bytes) -> bool:
@@ -243,8 +252,10 @@ def receive_serial(args: argparse.Namespace, writer: MessageWriter,
         logging.info("Connected. Waiting for AE-402x data; press Ctrl+C to stop.")
         buffer = bytearray()
         record_buffer = bytearray()
+        last_frame = None
         while True:
             if stop_event is not None and stop_event.is_set():
+                writer.discard_incomplete()
                 logging.info("Stopped by user.")
                 return
             chunk = port.read(4096)
@@ -254,28 +265,38 @@ def receive_serial(args: argparse.Namespace, writer: MessageWriter,
             buffer.extend(chunk)
 
             while buffer:
-                if buffer[0] == 0x05:  # ENQ
+                control = buffer[0]
+                if control in (ENQ[0], SERIAL_EOT[0]):
                     del buffer[0]
+                    writer.discard_incomplete()
+                    record_buffer.clear()
+                    last_frame = None
                     port.write(ACK)
+                    if control == SERIAL_EOT[0]:
+                        logging.info("Message ended; sent ACK.")
                     continue
-                if buffer[0] == 0x14:  # EOT
-                    del buffer[0]
-                    port.write(ACK)
-                    logging.info("Message ended; sent ACK.")
-                    continue
-                if buffer[0] != STX[0]:
+                if control != STX[0]:
                     del buffer[0]
                     continue
 
-                end = buffer.find(b"\r\n")
-                if end < 0:
+                boundary = SERIAL_FRAME_BOUNDARY.search(buffer, 1)
+                if boundary is None:
                     break
-                frame = bytes(buffer[:end + 2])
-                del buffer[:end + 2]
+                if boundary[0] != b"\r\n":
+                    # Resume at the next control byte after a truncated frame.
+                    del buffer[:boundary.start()]
+                    continue
+                frame = bytes(buffer[:boundary.end()])
+                del buffer[:boundary.end()]
                 if not checksum_ok(frame):
                     logging.warning("Bad RS-232C frame/checksum; sent NAK.")
                     port.write(NAK)
                     continue
+                if frame == last_frame:
+                    # A retransmitted frame still needs an ACK.
+                    port.write(ACK)
+                    continue
+                last_frame = frame
 
                 data = frame[2:-5]
                 record_buffer.extend(data)
