@@ -1,6 +1,8 @@
 """Windows desktop interface for the AE-402x receiver."""
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import queue
 import socket
@@ -205,8 +207,10 @@ class ReceiverApp:
             signature = (str(result_file), 0, 0)
         if signature == self._report_signature:
             return
+        selection = self.report_list.selection()
+        same_file = self._report_signature is not None and self._report_signature[0] == signature[0]
+        selected = selection[0] if selection and same_file else None
         self._report_signature = signature
-        selected = self.report_list.selection()[0] if self.report_list.selection() else None
         self.report_list.delete(*self.report_list.get_children())
         self.report_rows.clear()
         if not result_file.is_file():
@@ -215,21 +219,23 @@ class ReceiverApp:
             return
         try:
             messages = []
-            for line in result_file.read_text(encoding="utf-8").splitlines():
+            for line_number, line in enumerate(result_file.read_text(encoding="utf-8").splitlines()):
                 try:
-                    messages.append(receiver.json.loads(line))
-                except (ValueError, TypeError):
+                    message = json.loads(line)
+                except ValueError:
                     continue
-            formatter = receiver.MessageWriter(result_file.parent)
-            for index, message in enumerate(reversed(messages)):
+                # The line number distinguishes duplicate reports in the append-only file.
+                digest = hashlib.sha256(line.encode("utf-8")).hexdigest()
+                messages.append((f"report-{line_number}-{digest}", message))
+            for index, (report_id, message) in enumerate(reversed(messages)):
                 records = message.get("records", [])
                 order = next((record for record in records if record.get("type") == "O"), {})
                 sample_id = str(order.get("sample_id", "")).strip()
                 if not sample_id or set(sample_id) == {"-"}:
                     sample_id = "未提供"
                 received = str(message.get("received_at", "")).replace("T", " ")[:19]
-                item = self.report_list.insert("", "end", iid=f"report-{index}", values=(sample_id, received or "-"), tags=("alternate",) if index % 2 else ())
-                self.report_rows[item] = formatter._format_report(message)
+                item = self.report_list.insert("", "end", iid=report_id, values=(sample_id, received or "-"), tags=("alternate",) if index % 2 else ())
+                self.report_rows[item] = receiver.format_report(message)
             self.report_count.set(f"共 {len(messages)} 筆檢體報告" if messages else "尚無檢體報告")
             if self.report_list.get_children():
                 target = selected if selected in self.report_rows else self.report_list.get_children()[0]
@@ -260,20 +266,15 @@ class ReceiverApp:
         try:
             out = Path(self.output_dir.get()).expanduser()
             if self.transport.get() == "ethernet":
-                host = self.host.get().strip()
-                port = int(self.port.get())
-                if not host or not 1 <= port <= 65535:
-                    raise ValueError("請輸入有效的儀器 IP 位址和 TCP 埠號。")
-                args = SimpleNamespace(transport="ethernet", host=host, port=port, timeout=15.0, output_dir=out)
+                args = SimpleNamespace(
+                    transport="ethernet", host=self.host.get(), port=int(self.port.get()),
+                    timeout=15.0, output_dir=out,
+                )
             else:
-                baud = int(self.baudrate.get())
-                if not self.serial_port.get().strip() or baud <= 0:
-                    raise ValueError("請選擇序列埠並輸入有效鮑率。")
-                try:
-                    import serial  # noqa: F401
-                except ImportError:
-                    raise ValueError("此版本缺少 RS-232C 元件，請重新安裝應用程式。")
-                args = SimpleNamespace(transport="serial", serial_port=self.serial_port.get().strip(), baudrate=baud, output_dir=out)
+                args = SimpleNamespace(
+                    transport="serial", serial_port=self.serial_port.get(),
+                    baudrate=int(self.baudrate.get()), output_dir=out,
+                )
             out.mkdir(parents=True, exist_ok=True)
         except (OSError, ValueError) as exc:
             messagebox.showerror("設定有誤", str(exc))
