@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ae402x-receiver"
+version = "1.0.0"
+description = "Receive AE-402x standard-format results over Ethernet or RS-232C"
+readme = "README.md"
+requires-python = ">=3.10"
+keywords = ["AE-402x", "medical-device", "serial", "TCP", "ASTM"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+]
+
+[project.optional-dependencies]
+serial = ["pyserial>=3.5,<4"]
+
+[project.scripts]
+ae402x-receiver = "ae402x_receiver:main"
+
+[tool.setuptools]
+py-modules = ["ae402x_receiver"]
+
