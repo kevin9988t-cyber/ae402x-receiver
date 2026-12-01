@@ -2,6 +2,8 @@
 
 Windows 桌面應用程式，用於接收 AE-402x Standard Format 檢驗結果。支援 Ethernet 與 RS-232C，可依檢體／條碼號檢視結果報告。
 
+接收、保存與測試細節見 [接收器規格](docs/receiver-spec.md)。
+
 ## 建置 Windows 桌面版
 
 需要 Windows、Python 3.10 或更新版本，以及可連線到 Python 套件來源的網路。
