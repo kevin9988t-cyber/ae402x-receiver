@@ -100,23 +100,30 @@ class ReceiverApp:
         ttk.Label(report_bar, textvariable=self.report_count, style="Count.TLabel").pack(side="left")
         report_body = ttk.Frame(report_page, style="Card.TFrame", padding=1)
         report_body.grid(row=1, column=0, sticky="nsew")
-        report_body.columnconfigure(0, weight=1); report_body.columnconfigure(1, weight=2); report_body.rowconfigure(1, weight=1)
-        ttk.Label(report_body, text="已接收檢體", font=("Microsoft JhengHei UI", 10, "bold")).grid(row=0, column=0, sticky="w", padx=(12, 8), pady=(10, 8))
-        ttk.Label(report_body, text="結果內容", font=("Microsoft JhengHei UI", 10, "bold")).grid(row=0, column=1, sticky="w", padx=(10, 2), pady=(10, 8))
-        list_frame = ttk.Frame(report_body, style="Card.TFrame")
-        list_frame.grid(row=1, column=0, sticky="nsew", padx=(10, 8), pady=(0, 10))
-        list_frame.rowconfigure(0, weight=1); list_frame.columnconfigure(0, weight=1)
-        self.report_list = ttk.Treeview(list_frame, columns=("sample", "received"), show="headings", selectmode="browse")
-        self.report_list.heading("sample", text="檢體條碼號"); self.report_list.heading("received", text="接收時間")
-        self.report_list.column("sample", width=170, minwidth=110); self.report_list.column("received", width=155, minwidth=115)
-        self.report_list.grid(row=0, column=0, sticky="nsew"); self.report_list.tag_configure("alternate", background="#f7f9fc")
-        list_scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.report_list.yview)
-        list_scroll.grid(row=0, column=1, sticky="ns"); self.report_list.configure(yscrollcommand=list_scroll.set)
-        self.report_list.bind("<<TreeviewSelect>>", self._show_selected_report)
-        self.report_view = tk.Text(report_body, wrap="word", bg="white", fg="#26354a", relief="flat", padx=18, pady=16, font=("Microsoft JhengHei UI", 10), state="disabled")
-        self.report_view.grid(row=1, column=1, sticky="nsew", padx=(8, 10), pady=(0, 10))
+        report_body.columnconfigure(0, weight=1); report_body.rowconfigure(1, weight=3); report_body.rowconfigure(4, weight=1)
+        ttk.Label(report_body, text="每列一個檢體｜尿液項目固定為欄位", font=("Microsoft JhengHei UI", 10, "bold")).grid(row=0, column=0, sticky="w", padx=12, pady=(10, 8))
+        table_frame = ttk.Frame(report_body, style="Card.TFrame")
+        table_frame.grid(row=1, column=0, sticky="nsew", padx=(10, 8))
+        table_frame.rowconfigure(0, weight=1); table_frame.columnconfigure(0, weight=1)
+        columns = ("sample", "received", "GLU", "BIL", "KET", "SG", "BLD", "pH", "PRO", "URO", "NIT", "LEU", "other")
+        headings = {"sample": "檢體條碼號", "received": "接收時間", "GLU": "GLU", "BIL": "BIL", "KET": "KET", "SG": "SG", "BLD": "BLD", "pH": "pH", "PRO": "PRO", "URO": "URO", "NIT": "NIT", "LEU": "LEU", "other": "其他項目"}
+        widths = {"sample": 145, "received": 145, "GLU": 86, "BIL": 86, "KET": 86, "SG": 76, "BLD": 86, "pH": 68, "PRO": 86, "URO": 86, "NIT": 86, "LEU": 86, "other": 190}
+        self.report_table = ttk.Treeview(table_frame, columns=columns, show="headings", selectmode="browse")
+        for column in columns:
+            self.report_table.heading(column, text=headings[column])
+            self.report_table.column(column, width=widths[column], minwidth=60 if column not in ("sample", "received", "other") else 100, anchor="w")
+        self.report_table.grid(row=0, column=0, sticky="nsew")
+        self.report_table.tag_configure("alternate", background="#f7f9fc")
+        table_y = ttk.Scrollbar(table_frame, orient="vertical", command=self.report_table.yview)
+        table_y.grid(row=0, column=1, sticky="ns"); self.report_table.configure(yscrollcommand=table_y.set)
+        table_x = ttk.Scrollbar(report_body, orient="horizontal", command=self.report_table.xview)
+        table_x.grid(row=2, column=0, sticky="ew", padx=(10, 8), pady=(0, 7)); self.report_table.configure(xscrollcommand=table_x.set)
+        ttk.Label(report_body, text="選取檢體的完整報告", font=("Microsoft JhengHei UI", 10, "bold")).grid(row=3, column=0, sticky="w", padx=12, pady=(4, 6))
+        self.report_view = tk.Text(report_body, wrap="word", bg="white", fg="#26354a", relief="flat", padx=14, pady=10, font=("Microsoft JhengHei UI", 10), state="disabled", height=5)
+        self.report_view.grid(row=4, column=0, sticky="nsew", padx=(10, 8), pady=(0, 10))
         report_scroll = ttk.Scrollbar(report_body, orient="vertical", command=self.report_view.yview)
-        report_scroll.grid(row=1, column=2, sticky="ns", pady=(0, 10)); self.report_view.configure(yscrollcommand=report_scroll.set)
+        report_scroll.grid(row=4, column=1, sticky="ns", pady=(0, 10)); self.report_view.configure(yscrollcommand=report_scroll.set)
+        self.report_table.bind("<<TreeviewSelect>>", self._show_selected_report)
         log_page.columnconfigure(0, weight=1); log_page.rowconfigure(0, weight=1)
         self.log = tk.Text(log_page, height=10, wrap="word", bg="white", fg="#35445b", relief="flat", padx=14, pady=12, font=("Microsoft JhengHei UI", 10), state="disabled")
         self.log.grid(row=0, column=0, sticky="nsew")
@@ -205,8 +212,8 @@ class ReceiverApp:
         if signature == self._report_signature:
             return
         self._report_signature = signature
-        selected = self.report_list.selection()[0] if self.report_list.selection() else None
-        self.report_list.delete(*self.report_list.get_children())
+        selected = self.report_table.selection()[0] if self.report_table.selection() else None
+        self.report_table.delete(*self.report_table.get_children())
         self.report_rows.clear()
         if not result_file.is_file():
             self.report_count.set("尚無檢體報告")
@@ -227,18 +234,62 @@ class ReceiverApp:
                 if not sample_id or set(sample_id) == {"-"}:
                     sample_id = "未提供"
                 received = str(message.get("received_at", "")).replace("T", " ")[:19]
-                item = self.report_list.insert("", "end", iid=f"report-{index}", values=(sample_id, received or "-"), tags=("alternate",) if index % 2 else ())
+                values_by_column = {column: "" for column in ("GLU", "BIL", "KET", "SG", "BLD", "pH", "PRO", "URO", "NIT", "LEU")}
+                other_items = []
+                for result in records:
+                    if result.get("type") != "R":
+                        continue
+                    raw_item = str(result.get("item", ""))
+                    item_parts = [part.strip() for part in raw_item.split("^") if part.strip()]
+                    item_name = item_parts[-1] if item_parts else "未知項目"
+                    column = self._result_column(raw_item)
+                    raw_value = str(result.get("value", ""))
+                    raw_unit = str(result.get("unit", ""))
+                    cell_value = formatter._format_components(raw_value) if raw_value.strip("^").strip() else ""
+                    unit = formatter._format_components(raw_unit) if raw_unit.strip("^").strip() else ""
+                    if unit and cell_value:
+                        cell_value = f"{cell_value} {unit}".strip()
+                    flag = str(result.get("flag", "")).strip()
+                    if flag:
+                        cell_value = f"{cell_value} [{flag}]".strip()
+                    if column:
+                        if values_by_column[column]:
+                            values_by_column[column] += " / " + cell_value
+                        else:
+                            values_by_column[column] = cell_value or "—"
+                    elif cell_value:
+                        other_items.append(f"{item_name}: {cell_value}")
+                row_values = (sample_id, received or "-", *(values_by_column[column] or "—" for column in ("GLU", "BIL", "KET", "SG", "BLD", "pH", "PRO", "URO", "NIT", "LEU")), "\n".join(other_items) or "—")
+                item = self.report_table.insert("", "end", iid=f"report-{index}", values=row_values, tags=("alternate",) if index % 2 else ())
                 self.report_rows[item] = formatter._format_report(message)
             self.report_count.set(f"共 {len(messages)} 筆檢體報告" if messages else "尚無檢體報告")
-            if self.report_list.get_children():
-                target = selected if selected in self.report_rows else self.report_list.get_children()[0]
-                self.report_list.selection_set(target)
-                self.report_list.focus(target)
+            if self.report_table.get_children():
+                target = selected if selected in self.report_rows else self.report_table.get_children()[0]
+                self.report_table.selection_set(target)
+                self.report_table.focus(target)
                 self._show_selected_report()
             else:
                 self._set_report_text("目前沒有可檢視的完整檢體報告。")
         except (OSError, ValueError) as exc:
             self._set_report_text(f"讀取檢體報告失敗：{exc}")
+
+    @staticmethod
+    def _result_column(raw_item: str) -> str | None:
+        parts = [part.strip() for part in raw_item.split("^") if part.strip()]
+        code = parts[-1].upper().replace(" ", "").replace("_", "").replace("-", "") if parts else ""
+        aliases = {
+            "GLU": "GLU", "GLUCOSE": "GLU",
+            "BIL": "BIL", "BILI": "BIL", "BILIRUBIN": "BIL",
+            "KET": "KET", "KETONE": "KET", "KETONES": "KET",
+            "SG": "SG", "SPGR": "SG", "SPECIFICGRAVITY": "SG",
+            "BLD": "BLD", "BLOOD": "BLD", "OCCULTBLOOD": "BLD",
+            "PH": "pH",
+            "PRO": "PRO", "PROT": "PRO", "PROTEIN": "PRO",
+            "URO": "URO", "UROB": "URO", "UROBILINOGEN": "URO",
+            "NIT": "NIT", "NITRITE": "NIT",
+            "LEU": "LEU", "LEUKOCYTE": "LEU", "LEUKOCYTES": "LEU", "LEUKOCYTEESTERASE": "LEU",
+        }
+        return aliases.get(code)
 
     def _set_report_text(self, content: str) -> None:
         self.report_view.configure(state="normal")
@@ -247,7 +298,7 @@ class ReceiverApp:
         self.report_view.configure(state="disabled")
 
     def _show_selected_report(self, _event: object = None) -> None:
-        selection = self.report_list.selection()
+        selection = self.report_table.selection()
         if selection:
             self._set_report_text(self.report_rows.get(selection[0], ""))
 
