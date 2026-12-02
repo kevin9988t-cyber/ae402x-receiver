@@ -98,7 +98,6 @@ class ReceiverApp:
         report_bar = ttk.Frame(report_page, style="Card.TFrame", padding=(4, 2, 4, 12)); report_bar.grid(row=0, column=0, sticky="ew")
         self.report_count = tk.StringVar(value="尚無檢體報告")
         ttk.Label(report_bar, textvariable=self.report_count, style="Count.TLabel").pack(side="left")
-        ttk.Button(report_bar, text="重新整理", command=self._refresh_reports).pack(side="right")
         report_body = ttk.Frame(report_page, style="Card.TFrame", padding=1)
         report_body.grid(row=1, column=0, sticky="nsew")
         report_body.columnconfigure(0, weight=1); report_body.columnconfigure(1, weight=2); report_body.rowconfigure(1, weight=1)
@@ -322,6 +321,8 @@ class ReceiverApp:
                 if "Connected." in line or "Opening " in line:
                     self.status.set("接收中" if "Connected." in line else "開啟序列埠中…")
                 self._append(line)
+                if "Saved complete message to" in line:
+                    self._refresh_reports()
         import time
         if time.monotonic() >= self._next_report_refresh:
             self._refresh_reports()
@@ -344,4 +345,5 @@ if __name__ == "__main__":
     window = tk.Tk()
     ReceiverApp(window)
     window.mainloop()
+
 
