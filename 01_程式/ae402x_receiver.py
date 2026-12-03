@@ -253,6 +253,7 @@ def receive_serial(args: argparse.Namespace, writer: MessageWriter,
         buffer = bytearray()
         record_buffer = bytearray()
         last_frame = None
+        expected_frame = 1
         while True:
             if stop_event is not None and stop_event.is_set():
                 writer.discard_incomplete()
@@ -271,6 +272,7 @@ def receive_serial(args: argparse.Namespace, writer: MessageWriter,
                     writer.discard_incomplete()
                     record_buffer.clear()
                     last_frame = None
+                    expected_frame = 1
                     port.write(ACK)
                     if control == SERIAL_EOT[0]:
                         logging.info("Message ended; sent ACK.")
@@ -296,7 +298,14 @@ def receive_serial(args: argparse.Namespace, writer: MessageWriter,
                     # A retransmitted frame still needs an ACK.
                     port.write(ACK)
                     continue
+                frame_number = frame[1] - ord("0")
+                if frame_number != expected_frame:
+                    logging.warning("Unexpected RS-232C frame number %r; expected %d. Sent NAK.",
+                                    frame[1:2], expected_frame)
+                    port.write(NAK)
+                    continue
                 last_frame = frame
+                expected_frame = (expected_frame + 1) % 8
 
                 data = frame[2:-5]
                 record_buffer.extend(data)

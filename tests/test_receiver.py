@@ -107,6 +107,44 @@ class ReceiverTest(unittest.TestCase):
                 replies.extend([call(b"\x06"), call(b"\x06"), call(b"\x15")] + [call(b"\x06")] * 6)
                 self.assertEqual(port.write.call_args_list, replies)
 
+    def test_serial_rejects_skipped_frames_and_accepts_recovery_and_wraparound(self):
+        writer = receiver.MessageWriter(self.output_dir)
+        stop = threading.Event()
+        port = MagicMock()
+        port.__enter__.return_value = port
+        serial = SimpleNamespace(Serial=MagicMock(return_value=port), EIGHTBITS=8, PARITY_NONE="N", STOPBITS_ONE=1)
+        recovered = records("RECOVERED-B", "VALUE-B")
+        frames = [
+            serial_frame(number, recovered[index * 5:(index + 1) * 5])
+            for index, number in enumerate(range(1, 8))
+        ]
+        final = serial_frame(0, recovered[35:], b"\x03")
+        chunks = iter([
+            receiver.ENQ,
+            serial_frame(1, b"H|SYNTHETIC\r"),
+            serial_frame(2, b"O|1|ABORTED-A\r"),
+            serial_frame(4, b"R|2|SYNTHETIC|MUST-NOT-BE-SAVED\r"),
+            serial_frame(5, b"L|1|N\r", b"\x03"),
+            receiver.SERIAL_EOT,
+            receiver.ENQ, *frames[:2], frames[3], *frames[2:], final, receiver.SERIAL_EOT,
+        ])
+
+        def read(_size):
+            chunk = next(chunks, b"")
+            if not chunk:
+                stop.set()
+            return chunk
+
+        port.read.side_effect = read
+        args = argparse.Namespace(serial_port="COM-DEMO", baudrate=9600, output_dir=self.output_dir)
+        with patch.dict(sys.modules, {"serial": serial}), self.assertLogs(level="WARNING"):
+            receiver.receive_serial(args, writer, stop)
+
+        self.assert_reports(writer, [("RECOVERED-B", "VALUE-B")])
+        replies = [call(receiver.ACK)] * 3 + [call(receiver.NAK)] * 2
+        replies += [call(receiver.ACK)] * 4 + [call(receiver.NAK)] + [call(receiver.ACK)] * 7
+        self.assertEqual(port.write.call_args_list, replies)
+
     def test_report_refresh_preserves_selected_occurrence_after_append(self):
         writer = receiver.MessageWriter(self.output_dir)
         for value in ("FIRST", "SELECTED"):
