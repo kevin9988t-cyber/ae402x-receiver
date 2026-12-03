@@ -70,6 +70,47 @@ class ReceiverTest(unittest.TestCase):
                 replies.extend(([call(b"\x06")] * 4 + [call(b"\x06\x04")]) * 2)
                 self.assertEqual(sock.sendall.call_args_list, replies)
 
+    def test_ethernet_acks_saved_result_even_when_text_report_is_blocked(self):
+        writer = receiver.MessageWriter(self.output_dir)
+        writer.report_path.mkdir()
+        args = argparse.Namespace(host="example.invalid", port=28000, timeout=15, output_dir=self.output_dir)
+
+        def receive_one(sample_id, value):
+            sock = MagicMock()
+            sock.__enter__.return_value = sock
+            sock.recv.side_effect = [receiver.SOH + records(sample_id, value) + receiver.EOT, b""]
+            with patch.object(receiver.socket, "create_connection", return_value=sock):
+                receiver.receive_ethernet(args, writer)
+            self.assertEqual(sock.sendall.call_args_list,
+                             [call(receiver.ACK)] * 4 + [call(receiver.ACK + receiver.EOT)])
+
+        with self.assertLogs(level="WARNING") as logs:
+            receive_one("SAVED-A", "VALUE-A")
+        self.assertTrue(any("Could not update" in line for line in logs.output))
+        self.assert_reports(writer, [("SAVED-A", "VALUE-A")])
+        writer.report_path.rmdir()
+
+        with self.assertLogs(level="WARNING"):
+            receive_one("SAVED-B", "VALUE-B")
+        self.assert_reports(writer, [("SAVED-A", "VALUE-A"), ("SAVED-B", "VALUE-B")])
+        text = writer.report_path.read_text(encoding="utf-8")
+        self.assertEqual(text.count("SAVED-A"), 1)
+        self.assertEqual(text.count("SAVED-B"), 1)
+
+    def test_serial_does_not_ack_result_when_jsonl_cannot_be_written(self):
+        writer = receiver.MessageWriter(self.output_dir)
+        writer.path.mkdir()
+        port = MagicMock()
+        port.__enter__.return_value = port
+        port.read.side_effect = [receiver.ENQ + serial_frame(1, records("UNSAVED", "VALUE-A"), b"\x03")]
+        serial = SimpleNamespace(Serial=MagicMock(return_value=port), EIGHTBITS=8, PARITY_NONE="N", STOPBITS_ONE=1)
+        args = argparse.Namespace(serial_port="COM-DEMO", baudrate=9600, output_dir=self.output_dir)
+
+        with patch.dict(sys.modules, {"serial": serial}), self.assertRaises(OSError):
+            receiver.receive_serial(args, writer)
+
+        self.assertEqual(port.write.call_args_list, [call(receiver.ACK)])
+
     def test_serial_recovers_after_partial_record_and_frame(self):
         for recovery in (b"", b"\x14"):
             with self.subTest(recovery=recovery):

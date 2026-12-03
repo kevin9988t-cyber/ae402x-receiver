@@ -135,24 +135,45 @@ class MessageWriter:
         self.path = output_dir / "results.jsonl"
         self.report_path = output_dir / "reports.txt"
         self.records: list[dict[str, Any]] = []
+        self.pending_text_offset: int | None = None
 
     def _save_message(self, message: dict[str, Any]) -> None:
-        with self.path.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps(message, ensure_ascii=False) + "\n")
-        report_text = format_report(message)
-        print("\n" + report_text, flush=True)
-        with self.report_path.open("a", encoding="utf-8") as stream:
-            stream.write(report_text + "\n\n")
-        logging.info("Saved complete message to %s and %s", self.path, self.report_path)
+        line = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
+        with self.path.open("ab") as stream:
+            offset = stream.tell()
+            stream.write(line)
+        if self.pending_text_offset is None:
+            self.pending_text_offset = offset
+        logging.info("Saved complete message to %s", self.path)
+
+    def flush_text_reports(self) -> None:
+        if self.pending_text_offset is None:
+            return
+        try:
+            with self.path.open("rb") as source:
+                source.seek(self.pending_text_offset)
+                while line := source.readline():
+                    report_text = format_report(json.loads(line))
+                    with self.report_path.open("a", encoding="utf-8") as stream:
+                        stream.write(report_text + "\n\n")
+                    self.pending_text_offset = source.tell()
+                    try:
+                        print("\n" + report_text, flush=True)
+                    except OSError as exc:
+                        logging.warning("Could not display the saved report on stdout: %s", exc)
+            self.pending_text_offset = None
+        except (OSError, ValueError) as exc:
+            logging.warning("Could not update %s: %s. The result is saved in %s.",
+                            self.report_path, exc, self.path)
 
     def discard_incomplete(self) -> None:
         if self.records:
             logging.warning("Discarding incomplete message (%d records).", len(self.records))
             self.records.clear()
 
-    def add(self, record_bytes: bytes) -> None:
+    def add(self, record_bytes: bytes) -> bool:
         if not record_bytes:
-            return
+            return False
         parsed = parse_record(record_bytes)
         self.records.append(parsed)
         logging.info("Received %s record", parsed["type"] or "unknown")
@@ -163,6 +184,8 @@ class MessageWriter:
             }
             self._save_message(message)
             self.records = []
+            return True
+        return False
 
 
 def log_raw(output_dir: Path, transport: str, data: bytes) -> None:
@@ -219,8 +242,10 @@ def receive_ethernet(args: argparse.Namespace, writer: MessageWriter,
                     in_message = False
                     logging.info("Message ended; sent ACK+EOT.")
                 elif record:
-                    writer.add(record)
+                    completed = writer.add(record)
                     sock.sendall(ACK)
+                    if completed:
+                        writer.flush_text_reports()
 
 
 def checksum_ok(frame: bytes) -> bool:
@@ -300,14 +325,17 @@ def receive_serial(args: argparse.Namespace, writer: MessageWriter,
 
                 data = frame[2:-5]
                 record_buffer.extend(data)
+                completed = False
                 while True:
                     try:
                         record_end = record_buffer.index(0x0D)
                     except ValueError:
                         break
-                    writer.add(bytes(record_buffer[:record_end]))
+                    completed = writer.add(bytes(record_buffer[:record_end])) or completed
                     del record_buffer[:record_end + 1]
                 port.write(ACK)
+                if completed:
+                    writer.flush_text_reports()
 
 
 def make_parser() -> argparse.ArgumentParser:
