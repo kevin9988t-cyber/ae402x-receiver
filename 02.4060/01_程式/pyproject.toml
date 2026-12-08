@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ax4060-receiver"
+version = "1.0.0"
+description = "Receive AX-4060 standard-format results over Ethernet"
+requires-python = ">=3.10"
+keywords = ["AX-4060", "medical-device", "TCP", "ASTM"]
+
+[project.scripts]
+ax4060-receiver = "ax4060_receiver:main"
+
+[tool.setuptools]
+py-modules = ["ax4060_receiver"]
+

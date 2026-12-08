@@ -1,0 +1,7 @@
+05_打包設定/env/
+05_打包設定/build/
+__pycache__/
+04_資料/received/*
+!04_資料/received/.gitkeep
+__pycache__/
+
